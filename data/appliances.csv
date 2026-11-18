@@ -1,0 +1,16 @@
+appliance_id,appliance_name,power_kw,duration_hours,cycle_type,load_type
+1,Washing Machine,0.5,2,uninterruptible,shiftable
+2,Dishwasher,0.7,2,uninterruptible,shiftable
+3,EV Charger,7.2,3,interruptible,shiftable
+4,Electric Water Heater,3.0,2,interruptible,shiftable
+5,Clothes Dryer,2.5,1,uninterruptible,shiftable
+6,Pool Pump,1.1,6,interruptible,shiftable
+7,Vacuum Cleaner,1.0,1,uninterruptible,shiftable
+8,Microwave,0.4,1,uninterruptible,shiftable
+9,Electric Oven,2.2,1,uninterruptible,shiftable
+10,Air Conditioner,1.5,6,interruptible,shiftable
+11,Water Pump,0.75,2,interruptible,shiftable
+12,Iron,0.6,1,uninterruptible,shiftable
+13,Coffee Machine,0.4,1,uninterruptible,shiftable
+14,Refrigerator,0.08,24,interruptible,fixed
+15,Electric Space Heater,1.5,4,interruptible,shiftable

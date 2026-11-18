@@ -1,0 +1,16 @@
+constraint_id,appliance_id,earliest_start_hour,latest_finish_hour,allowed_days,max_daily_runs,must_run_daily,priority
+1,1,7,22,All,2,True,3
+2,2,8,23,All,2,True,3
+3,3,9,24,All,1,True,4
+4,4,5,22,All,1,True,4
+5,5,9,21,All,1,False,2
+6,6,6,20,All,1,True,2
+7,7,9,19,All,1,False,1
+8,8,7,22,All,1,True,3
+9,9,11,20,All,1,True,4
+10,10,12,24,All,1,True,3
+11,11,5,22,All,1,True,3
+12,12,8,20,All,1,False,1
+13,13,6,10,All,1,True,5
+14,14,0,24,All,1,True,5
+15,15,17,24,All,1,False,2
