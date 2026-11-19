@@ -1,13 +1,13 @@
 
 from src.modeling.appliance_model import build_appliance_model
 
-from src.simulation.load_calculator import (
+from src.evaluation.load_calculator import (
     calculate_fixed_load,
     calculate_scheduled_load,
     calculate_grid_import
 )
 
-from src.simulation.cost_calculator import (
+from src.evaluation.cost_calculator import (
     calculate_hourly_cost,
     calculate_total_cost
 )
