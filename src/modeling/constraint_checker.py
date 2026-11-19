@@ -63,7 +63,7 @@ def check_hard_constraints(schedule, context):
                 "message": "Appliance must run daily but is missing from schedule."
             })
 
-        appliance_max_runs = (
+    appliance_max_runs = (
         context["shiftable_appliances"]
         .set_index("appliance_id")["max_daily_runs"]
         .to_dict()
