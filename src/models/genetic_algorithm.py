@@ -1,47 +1,7 @@
-"""
-Genetic Algorithm for Smart-Grid Appliance Scheduling (multi-run chromosome).
-
-CHROMOSOME DESIGN
------------------
-One gene per shiftable appliance.
-
-Uninterruptible appliance:
-    gene = sorted list of start hours            e.g. [8, 16]  (two runs)
-
-Interruptible appliance:
-    gene = list of runs, each a sorted hour list e.g. [[8, 9], [16, 17]]
-
-Number of runs per appliance:
-    min_runs .. max_runs   (max_runs comes from max_daily_runs, limited by
-    what physically fits in the appliance's time window)
-
-    min_runs follows the CSV directly:
-        must_run_daily = True   -> at least 1 run
-        must_run_daily = False  -> 0 runs allowed (the appliance may be skipped)
-
-    SERVICE PENALTY: the shared fitness has no reward for running an appliance,
-    so skipping an optional one would look like a free "saving". To stop the
-    GA from just switching appliances off, every skipped optional appliance
-    adds   skip_penalty_per_priority * priority   to the fitness.
-    This must be the same rule in the baseline, GA and MA comparison
-    (ideally it lives in fitness.py). Set it to 0 to see the raw effect.
-
-    Interruptible runs may use NON-consecutive hours (the appliance can pause).
-    This matches the constraint checker, which only requires distinct hours
-    inside the allowed window.
-
-Rules guaranteed by construction (genes and mutations):
-    - every run is inside the appliance's feasible window
-    - runs of the same appliance never overlap
-    - every run has the required duration
-    - interruptible runs never reuse an operating hour
-
-Lower fitness is better. The baseline schedule has fitness 1.0.
-"""
-
 import random
 import math
 import numbers
+
 import numpy as np
 import pandas as pd
 
@@ -51,30 +11,28 @@ from src.modeling.feasibility import (
     get_feasible_hours_interruptible,
 )
 
-# Large practical penalty for infeasible schedules (feasible fitness values
-# are around 0.4-1.0, so 1000+ always ranks an infeasible schedule last).
+
 PENALTY_BASE = 1000.0
 PENALTY_PER_VIOLATION = 100.0
 
-# Fitness cost of skipping an optional appliance = this value * its priority.
 DEFAULT_SKIP_PENALTY_PER_PRIORITY = 0.05
 
 
-# --------------------------------------------------
-# 1. Helper Functions
-# --------------------------------------------------
+# ==========================================================
+# 1. HELPERS
+# ==========================================================
 
 def is_unint(cycle_type):
-    """Validate and identify the appliance cycle type."""
     if cycle_type not in ("uninterruptible", "interruptible"):
         raise ValueError(f"Invalid cycle type: {cycle_type}")
+
     return cycle_type == "uninterruptible"
 
 
 def copy_gene(gene):
-    """Copy a gene, including nested run lists."""
     if gene and isinstance(gene[0], list):
         return [list(run) for run in gene]
+
     return list(gene)
 
 
@@ -83,39 +41,49 @@ def copy_individual(individual):
 
 
 def normalize_gene(gene):
-    """Sort runs so equal schedules always have the same representation
-    (makes the fitness cache work better)."""
     if gene and isinstance(gene[0], list):
         return sorted(sorted(run) for run in gene)
+
     return sorted(gene)
 
 
 def individual_key(individual):
-    """Hashable cache key for a chromosome (genes are normalized first, so
-    identical schedules always share one key)."""
-    return tuple(
-        tuple(tuple(run) for run in normalize_gene(gene))
-        if gene and isinstance(gene[0], list) else tuple(normalize_gene(gene))
-        for gene in individual
-    )
+    normalized = []
+
+    for gene in individual:
+        gene = normalize_gene(gene)
+
+        if gene and isinstance(gene[0], list):
+            normalized.append(
+                tuple(tuple(run) for run in gene
+            )
+            )
+        else:
+            normalized.append(tuple(gene))
+
+    return tuple(normalized)
 
 
 def runs_overlap(start1, start2, duration):
-    """Do two uninterruptible runs (same duration) overlap?"""
-    return start1 < start2 + duration and start2 < start1 + duration
+    return (
+        start1 < start2 + duration
+        and start2 < start1 + duration
+    )
 
 
 def used_hours(gene):
-    """All operating hours already used by an interruptible gene."""
-    return {hour for run in gene for hour in run}
+    return {
+        hour
+        for run in gene
+        for hour in run
+    }
 
 
-# --------------------------------------------------
-# 2. Build the Gene Space
-# --------------------------------------------------
+# ==========================================================
+# 2. GENE SPACE
+# ==========================================================
 
 def build_gene_space(context):
-    """Feasible options and run limits for every shiftable appliance."""
 
     space = []
 
@@ -126,36 +94,56 @@ def build_gene_space(context):
         unint = is_unint(cycle_type)
 
         if unint:
-            options = get_feasible_start_times_uninterruptible(appliance)
+            options = get_feasible_start_times_uninterruptible(
+                appliance
+            )
         else:
-            options = get_feasible_hours_interruptible(appliance)
+            options = get_feasible_hours_interruptible(
+                appliance
+            )
 
-        duration = math.ceil(appliance["duration_hours"])
+        duration = math.ceil(
+            float(appliance["duration_hours"])
+            )
+
         if duration <= 0:
-            raise ValueError(f"Invalid duration for {name}.")
+            raise ValueError(
+                f"Invalid duration for {name}."
+            )
+
         if not options:
-            raise ValueError(f"No feasible scheduling options for {name}.")
+            raise ValueError(
+                f"No feasible scheduling options for {name}."
+            )
 
         must_run = bool(appliance["must_run_daily"])
+
         min_runs = 1 if must_run else 0
+
         max_runs = int(appliance["max_daily_runs"])
 
-        # How many runs physically fit in the window?
+        # Calculate physical run capacity.
         if unint:
-            capacity, last_finish = 0, -1
-            for start in sorted(options):          # greedy interval packing
+
+            capacity = 0
+            last_finish = -1
+
+            for start in sorted(options):
+
                 if start >= last_finish:
+
                     capacity += 1
                     last_finish = start + duration
+
         else:
+
             capacity = len(options) // duration
 
         max_runs = min(max_runs, capacity)
 
         if max_runs < min_runs:
             raise ValueError(
-                f"Not enough feasible time to schedule the required "
-                f"number of runs for {name}."
+                f"Insufficient feasible time for {name}."
             )
 
         space.append({
@@ -171,84 +159,138 @@ def build_gene_space(context):
         })
 
     if not space:
-        raise ValueError("No shiftable appliances were found.")
+        raise ValueError(
+            "No shiftable appliances were found."
+        )
 
     return space
 
 
-# --------------------------------------------------
-# 3. Random Genes and Individuals
-# --------------------------------------------------
+# ==========================================================
+# 3. RANDOM GENERATION
+# ==========================================================
 
 def sample_uninterruptible_starts(appliance, run_count, rng):
-    """Random non-overlapping start hours (randomized backtracking)."""
 
     duration = appliance["duration"]
 
     def search(available, remaining):
+
         if remaining == 0:
             return []
+
         if len(available) < remaining:
             return None
+
         candidates = list(available)
         rng.shuffle(candidates)
+
         for start in candidates:
-            rest = [o for o in available
-                    if not runs_overlap(start, o, duration)]
-            result = search(rest, remaining - 1)
+
+            rest = [
+                option
+                for option in available
+                if not runs_overlap(
+                    start,
+                    option,
+                    duration
+                )
+            ]
+
+            result = search(
+                rest,
+                remaining - 1
+            )
+
             if result is not None:
                 return [start] + result
+
         return None
 
-    result = search(list(appliance["options"]), run_count)
+    result = search(
+        list(appliance["options"]),
+        run_count
+    )
+
     if result is None:
         raise ValueError(
-            f"Could not generate {run_count} non-overlapping runs "
-            f"for {appliance['appliance_name']}."
+            f"Could not generate {run_count} non-overlapping "
+            f"runs for {appliance['appliance_name']}."
         )
+
     return sorted(result)
 
 
 def random_gene(appliance, rng):
-    """All runs for one appliance, with a random number of runs."""
 
-    run_count = rng.randint(appliance["min_runs"], appliance["max_runs"])
+    run_count = rng.randint(
+        appliance["min_runs"],
+        appliance["max_runs"]
+    )
 
     if run_count == 0:
         return []
 
     if is_unint(appliance["cycle_type"]):
-        return sample_uninterruptible_starts(appliance, run_count, rng)
 
-    hours = rng.sample(appliance["options"], run_count * appliance["duration"])
-    d = appliance["duration"]
-    return normalize_gene([hours[i * d:(i + 1) * d] for i in range(run_count)])
+        return sample_uninterruptible_starts(
+            appliance,
+            run_count,
+            rng
+        )
+
+    duration = appliance["duration"]
+
+    hours = rng.sample(
+        appliance["options"],
+        run_count * duration
+    )
+
+    runs = [
+        hours[i * duration:(i + 1) * duration]
+        for i in range(run_count)
+    ]
+
+    return normalize_gene(runs)
 
 
 def random_individual(space, rng):
-    return [random_gene(appliance, rng) for appliance in space]
+
+    return [
+        random_gene(appliance, rng)
+        for appliance in space
+    ]
 
 
-# --------------------------------------------------
-# 4. Decode / Encode
-# --------------------------------------------------
+# ==========================================================
+# 4. ENCODING / DECODING
+# ==========================================================
 
 SCHEDULE_COLUMNS = [
-    "appliance_id", "appliance_name", "cycle_type",
-    "start_hour", "duration_hours", "operating_hours",
+    "appliance_id",
+    "appliance_name",
+    "cycle_type",
+    "start_hour",
+    "duration_hours",
+    "operating_hours",
 ]
 
 
 def decode(individual, space):
-    """Chromosome -> schedule DataFrame (one row per run)."""
 
     if len(individual) != len(space):
-        raise ValueError("Chromosome length does not match gene space.")
+        raise ValueError(
+            "Chromosome length does not match gene space."
+        )
 
     rows = []
+
     for gene, appliance in zip(individual, space):
+
         unint = is_unint(appliance["cycle_type"])
+
         for run in gene:
+
             rows.append({
                 "appliance_id": appliance["appliance_id"],
                 "appliance_name": appliance["appliance_name"],
@@ -258,66 +300,128 @@ def decode(individual, space):
                 "operating_hours": None if unint else list(run),
             })
 
-    return pd.DataFrame(rows, columns=SCHEDULE_COLUMNS)
+    return pd.DataFrame(
+        rows,
+        columns=SCHEDULE_COLUMNS
+    )
 
 
 def encode_baseline_schedule(baseline_schedule, space):
-    """Convert the baseline schedule into a chromosome (with validation)."""
 
     genes = []
 
     for appliance in space:
+
         name = appliance["appliance_name"]
+
         rows = baseline_schedule[
-            baseline_schedule["appliance_id"] == appliance["appliance_id"]
+            baseline_schedule["appliance_id"]
+            == appliance["appliance_id"]
         ]
 
-        if not appliance["min_runs"] <= len(rows) <= appliance["max_runs"]:
-            raise ValueError(f"Baseline run count is invalid for {name}.")
+        run_count = len(rows)
+
+        if not (
+            appliance["min_runs"]
+            <= run_count
+            <= appliance["max_runs"]
+        ):
+            raise ValueError(
+                f"Baseline run count is invalid for {name}."
+            )
 
         runs = []
+
         for _, row in rows.iterrows():
 
             if is_unint(appliance["cycle_type"]):
+
                 if pd.isna(row["start_hour"]):
-                    raise ValueError(f"Missing baseline start hour for {name}.")
+                    raise ValueError(
+                        f"Missing baseline start hour for {name}."
+                    )
+
                 start = int(row["start_hour"])
+
                 if start not in appliance["options"]:
-                    raise ValueError(f"Infeasible baseline start hour for {name}.")
+                    raise ValueError(
+                        f"Infeasible baseline start hour for {name}."
+                    )
+
                 runs.append(start)
 
             else:
+
                 hours = row["operating_hours"]
+
                 if not isinstance(hours, (list, tuple)):
-                    raise ValueError(f"Invalid baseline operating hours for {name}.")
-                hours = sorted(int(h) for h in hours)
-                if (len(hours) != appliance["duration"]
-                        or len(set(hours)) != len(hours)
-                        or not all(h in appliance["options"] for h in hours)):
-                    raise ValueError(f"Infeasible baseline operating hours for {name}.")
+                    raise ValueError(
+                        f"Invalid baseline operating hours for {name}."
+                    )
+
+                hours = sorted(
+                    int(hour)
+                    for hour in hours
+                )
+
+                if (
+                    len(hours) != appliance["duration"]
+                    or len(set(hours)) != len(hours)
+                    or not all(
+                        hour in appliance["options"]
+                        for hour in hours
+                    )
+                ):
+                    raise ValueError(
+                        f"Infeasible baseline operating hours for {name}."
+                    )
+
                 runs.append(hours)
 
         if is_unint(appliance["cycle_type"]):
+
             for i in range(len(runs)):
                 for j in range(i + 1, len(runs)):
-                    if runs_overlap(runs[i], runs[j], appliance["duration"]):
-                        raise ValueError(f"Overlapping baseline runs for {name}.")
-        else:
-            flat = [h for run in runs for h in run]
-            if len(flat) != len(set(flat)):
-                raise ValueError(f"Overlapping baseline hours for {name}.")
 
-        genes.append(normalize_gene(runs))
+                    if runs_overlap(
+                        runs[i],
+                        runs[j],
+                        appliance["duration"]
+                    ):
+                        raise ValueError(
+                            f"Overlapping baseline runs for {name}."
+                        )
+
+        else:
+
+            flat_hours = [
+                hour
+                for run in runs
+                for hour in run
+            ]
+
+            if len(flat_hours) != len(set(flat_hours)):
+                raise ValueError(
+                    f"Overlapping baseline hours for {name}."
+                )
+
+        genes.append(
+            normalize_gene(runs)
+        )
 
     return genes
 
 
-# --------------------------------------------------
-# 5. Fitness (penalty + cache)
-# --------------------------------------------------
+# ==========================================================
+# 5. EVALUATION AND CACHING
+# ==========================================================
 
-def service_penalty(individual, space, skip_penalty_per_priority):
-    """Penalty for every optional appliance that is not run at all."""
+def service_penalty(
+    individual,
+    space,
+    skip_penalty_per_priority
+):
+
     return sum(
         skip_penalty_per_priority * appliance["priority"]
         for gene, appliance in zip(individual, space)
@@ -325,287 +429,768 @@ def service_penalty(individual, space, skip_penalty_per_priority):
     )
 
 
-def fitness_with_penalty(individual, space, context, cache=None,
-                         skip_penalty_per_priority=DEFAULT_SKIP_PENALTY_PER_PRIORITY):
+def evaluate_individual(
+    individual,
+    space,
+    context,
+    evaluation_cache=None,
+    skip_penalty_per_priority=DEFAULT_SKIP_PENALTY_PER_PRIORITY,
+):
     """
-    Lower is better.
-      * Violations receive a large FINITE penalty:
-            PENALTY_BASE + PENALTY_PER_VIOLATION * number_of_violations
-      * Feasible schedules get evaluate_schedule()'s fitness plus the
-        service penalty for skipped optional appliances.
-    The cache avoids re-simulating identical chromosomes (the penalty is
-    constant within one run, so cached values stay valid).
+    Returns raw schedule evaluation metrics.
+
+    The cache stores only schedule-level evaluation results.
+    Generation-dependent fitness is calculated separately.
     """
 
-    key = individual_key(individual) if cache is not None else None
-    if key is not None and key in cache:
-        return cache[key]
+    key = (
+        individual_key(individual)
+        if evaluation_cache is not None
+        else None
+    )
 
-    evaluation = evaluate_schedule(decode(individual, space), context)
+    if (
+        key is not None
+        and key in evaluation_cache
+    ):
+        raw_evaluation = evaluation_cache[key]
+
+    else:
+
+        schedule = decode(
+            individual,
+            space
+        )
+
+        raw_evaluation = evaluate_schedule(
+            schedule,
+            context
+        )
+
+        if key is not None:
+            evaluation_cache[key] = raw_evaluation
+
+    evaluation = dict(raw_evaluation)
 
     if evaluation["violations"]:
-        fitness = (PENALTY_BASE
-                   + PENALTY_PER_VIOLATION * len(evaluation["violations"]))
+
+        evaluation["base_fitness"] = float("inf")
+        evaluation["service_penalty"] = 0.0
+        evaluation["fitness"] = (
+            PENALTY_BASE
+            + PENALTY_PER_VIOLATION
+            * len(evaluation["violations"])
+        )
+
     else:
-        penalty = service_penalty(individual, space, skip_penalty_per_priority)
-        base_fitness = evaluation["fitness"]
-        fitness = base_fitness + penalty
-        evaluation = {
-            **evaluation,
-            "base_fitness": base_fitness,      # cost/peak objective only
-            "fitness": fitness,                # base_fitness + service penalty
-            "service_penalty": penalty,
-        }
 
-    result = (fitness, evaluation)
-    if key is not None:
-        cache[key] = result
-    return result
+        penalty = service_penalty(
+            individual,
+            space,
+            skip_penalty_per_priority
+        )
+
+        evaluation["base_fitness"] = evaluation["fitness"]
+        evaluation["service_penalty"] = penalty
+        evaluation["fitness"] += penalty
+
+    return evaluation
 
 
-# --------------------------------------------------
-# 6. Selection and Crossover
-# --------------------------------------------------
+# ==========================================================
+# 6. POPULATION METRICS / FITNESS INTERFACE
+# ==========================================================
 
-def tournament_select(population, fitnesses, tournament_k, rng):
-    contenders = rng.sample(range(len(population)), tournament_k)
-    return population[min(contenders, key=lambda i: fitnesses[i])]
+def calculate_population_metrics(evaluations):
+
+    costs = [
+        evaluation["total_cost"]
+        for evaluation in evaluations
+        if evaluation["total_cost"] is not None
+    ]
+
+    peaks = [
+        evaluation["peak_grid_load"]
+        for evaluation in evaluations
+        if evaluation["peak_grid_load"] is not None
+    ]
+
+    violation_counts = [
+        len(evaluation["violations"])
+        for evaluation in evaluations
+    ]
+
+    feasible_count = sum(
+        not evaluation["violations"]
+        for evaluation in evaluations
+    )
+
+    return {
+        "mean_cost": float(np.mean(costs)) if costs else None,
+        "best_cost": float(np.min(costs)) if costs else None,
+        "mean_peak": float(np.mean(peaks)) if peaks else None,
+        "best_peak": float(np.min(peaks)) if peaks else None,
+        "mean_violation_count": float(
+            np.mean(violation_counts)
+        ),
+        "feasible_ratio": (
+            feasible_count / len(evaluations)
+            if evaluations else 0.0
+        ),
+    }
+
+
+def calculate_fitness(
+    evaluation,
+    generation,
+    generations,
+    population_metrics,
+    fitness_function=None,
+):
+    """
+    Fitness interface for the future adaptive fitness.
+
+    fitness_function, when supplied, must accept:
+
+        fitness_function(
+            evaluation,
+            generation,
+            generations,
+            population_metrics
+        )
+
+    It must return a finite numeric fitness.
+    Lower fitness is better.
+    """
+
+    if fitness_function is None:
+        return float(evaluation["fitness"])
+
+    fitness = fitness_function(
+        evaluation,
+        generation,
+        generations,
+        population_metrics,
+    )
+
+    if (
+        not isinstance(fitness, numbers.Real)
+        or isinstance(fitness, bool)
+        or not math.isfinite(float(fitness))
+    ):
+        raise ValueError(
+            "fitness_function must return a finite numeric value."
+        )
+
+    return float(fitness)
+
+
+def score_population(
+    population,
+    space,
+    context,
+    generation,
+    generations,
+    evaluation_cache,
+    skip_penalty_per_priority,
+    fitness_function=None,
+):
+
+    evaluations = [
+        evaluate_individual(
+            individual,
+            space,
+            context,
+            evaluation_cache,
+            skip_penalty_per_priority,
+        )
+        for individual in population
+    ]
+
+    population_metrics = calculate_population_metrics(
+        evaluations
+    )
+
+    fitnesses = [
+        calculate_fitness(
+            evaluation,
+            generation,
+            generations,
+            population_metrics,
+            fitness_function,
+        )
+        for evaluation in evaluations
+    ]
+
+    return evaluations, fitnesses, population_metrics
+
+
+# ==========================================================
+# 7. SELECTION / CROSSOVER
+# ==========================================================
+
+def tournament_select(
+    population,
+    fitnesses,
+    tournament_k,
+    rng
+):
+
+    contenders = rng.sample(
+        range(len(population)),
+        tournament_k
+    )
+
+    winner_index = min(
+        contenders,
+        key=lambda index: fitnesses[index]
+    )
+
+    return population[winner_index]
 
 
 def crossover(parent1, parent2, rng):
-    """Uniform crossover at appliance level: each whole appliance gene
-    (all of its runs) comes from one parent, so runs stay valid."""
 
-    child1, child2 = [], []
+    child1 = []
+    child2 = []
+
     for gene1, gene2 in zip(parent1, parent2):
-        first, second = (gene1, gene2) if rng.random() < 0.5 else (gene2, gene1)
-        child1.append(copy_gene(first))
-        child2.append(copy_gene(second))
+
+        if rng.random() < 0.5:
+            first, second = gene1, gene2
+        else:
+            first, second = gene2, gene1
+
+        child1.append(
+            copy_gene(first)
+        )
+
+        child2.append(
+            copy_gene(second)
+        )
+
     return child1, child2
 
 
-# --------------------------------------------------
-# 7. Mutation (local moves that keep every rule valid)
-# --------------------------------------------------
+# ==========================================================
+# 8. MUTATION
+# ==========================================================
 
 def _mutate_unint(gene, appliance, rng):
+
     starts = list(gene)
-    d = appliance["duration"]
+    duration = appliance["duration"]
     options = appliance["options"]
 
     def free_starts(others):
-        return [s for s in options
-                if not any(runs_overlap(s, o, d) for o in others)]
+
+        return [
+            start
+            for start in options
+            if not any(
+                runs_overlap(start, other, duration)
+                for other in others
+            )
+        ]
 
     moves = ["shift"]
+
     if len(starts) < appliance["max_runs"]:
         moves.append("add")
+
     if len(starts) > appliance["min_runs"]:
         moves.append("remove")
+
     move = rng.choice(moves)
 
     if move == "add":
+
         free = free_starts(starts)
+
         if free:
-            starts.append(rng.choice(free))
+            starts.append(
+                rng.choice(free)
+            )
 
     elif move == "remove":
-        starts.pop(rng.randrange(len(starts)))
 
-    elif starts:                                   # shift one run
-        i = rng.randrange(len(starts))
-        others = starts[:i] + starts[i + 1:]
+        starts.pop(
+            rng.randrange(len(starts))
+        )
+
+    elif starts:
+
+        index = rng.randrange(len(starts))
+
+        others = (
+            starts[:index]
+            + starts[index + 1:]
+        )
+
         free = free_starts(others)
-        near = [starts[i] + s for s in (-2, -1, 1, 2)]
-        near = [s for s in near if s in free]
-        if near and rng.random() < 0.5:            # small step
-            starts[i] = rng.choice(near)
-        elif free:                                 # random restart of this run
-            starts[i] = rng.choice(free)
+
+        nearby = [
+            starts[index] + step
+            for step in (-2, -1, 1, 2)
+        ]
+
+        nearby = [
+            start
+            for start in nearby
+            if start in free
+        ]
+
+        if nearby and rng.random() < 0.5:
+
+            starts[index] = rng.choice(nearby)
+
+        elif free:
+
+            starts[index] = rng.choice(free)
 
     return sorted(starts)
 
 
 def _mutate_int(gene, appliance, rng):
-    runs = [list(run) for run in gene]
-    d = appliance["duration"]
-    free = [h for h in appliance["options"] if h not in used_hours(runs)]
+
+    runs = [
+        list(run)
+        for run in gene
+    ]
+
+    duration = appliance["duration"]
+
+    free = [
+        hour
+        for hour in appliance["options"]
+        if hour not in used_hours(runs)
+    ]
 
     moves = ["move_hour"]
-    if len(runs) < appliance["max_runs"] and len(free) >= d:
+
+    if (
+        len(runs) < appliance["max_runs"]
+        and len(free) >= duration
+    ):
         moves.append("add")
+
     if len(runs) > appliance["min_runs"]:
         moves.append("remove")
+
     move = rng.choice(moves)
 
     if move == "add":
-        runs.append(sorted(rng.sample(free, d)))
+
+        runs.append(
+            sorted(
+                rng.sample(free, duration)
+            )
+        )
 
     elif move == "remove":
-        runs.pop(rng.randrange(len(runs)))
 
-    elif runs and free:                            # replace one hour
-        run = runs[rng.randrange(len(runs))]
-        run[rng.randrange(len(run))] = rng.choice(free)
+        runs.pop(
+            rng.randrange(len(runs))
+        )
+
+    elif runs and free:
+
+        run = runs[
+            rng.randrange(len(runs))
+        ]
+
+        index = rng.randrange(len(run))
+
+        run[index] = rng.choice(free)
+
         run.sort()
 
     return normalize_gene(runs)
 
 
-def mutate(individual, space, mutation_rate, rng):
-    """Each appliance gene mutates with probability mutation_rate.
-    Moves: shift/replace an hour, add a run, remove a run (within limits)."""
+def mutate(
+    individual,
+    space,
+    mutation_rate,
+    rng,
+):
 
     mutated = []
+
     for gene, appliance in zip(individual, space):
+
         if rng.random() >= mutation_rate:
-            mutated.append(copy_gene(gene))
+
+            mutated.append(
+                copy_gene(gene)
+            )
+
         elif is_unint(appliance["cycle_type"]):
-            mutated.append(_mutate_unint(gene, appliance, rng))
+
+            mutated.append(
+                _mutate_unint(
+                    gene,
+                    appliance,
+                    rng
+                )
+            )
+
         else:
-            mutated.append(_mutate_int(gene, appliance, rng))
+
+            mutated.append(
+                _mutate_int(
+                    gene,
+                    appliance,
+                    rng
+                )
+            )
+
     return mutated
 
 
-# --------------------------------------------------
-# 8. Parameter Validation
-# --------------------------------------------------
+# ==========================================================
+# 9. VALIDATION
+# ==========================================================
 
-def validate_parameters(pop_size, generations, tournament_k,
-                        crossover_rate, mutation_rate, elite):
+def validate_parameters(
+    pop_size,
+    generations,
+    tournament_k,
+    crossover_rate,
+    mutation_rate,
+    elite,
+):
 
-    for name, value in {"pop_size": pop_size, "generations": generations,
-                        "tournament_k": tournament_k, "elite": elite}.items():
-        if not isinstance(value, numbers.Integral) or isinstance(value, bool):
-            raise ValueError(f"{name} must be an integer.")
+    integer_parameters = {
+        "pop_size": pop_size,
+        "generations": generations,
+        "tournament_k": tournament_k,
+        "elite": elite,
+    }
+
+    for name, value in integer_parameters.items():
+
+        if (
+            not isinstance(value, numbers.Integral)
+            or isinstance(value, bool)
+        ):
+            raise ValueError(
+                f"{name} must be an integer."
+            )
 
     if pop_size < 2:
-        raise ValueError("Population size must be at least 2.")
+        raise ValueError(
+            "Population size must be at least 2."
+        )
+
     if generations < 1:
-        raise ValueError("Generations must be at least 1.")
+        raise ValueError(
+            "Generations must be at least 1."
+        )
+
     if not 1 <= tournament_k <= pop_size:
-        raise ValueError("Tournament size must be between 1 and population size.")
+        raise ValueError(
+            "Tournament size must be between 1 and population size."
+        )
+
     if not 0 <= elite < pop_size:
-        raise ValueError("Elite count must be at least 0 and less than population size.")
+        raise ValueError(
+            "Elite must be between 0 and population size - 1."
+        )
 
-    for name, value in [("crossover_rate", crossover_rate),
-                        ("mutation_rate", mutation_rate)]:
-        if (not isinstance(value, numbers.Real) or not math.isfinite(value)
-                or not 0 <= value <= 1):
-            raise ValueError(f"{name} must be a finite number between 0 and 1.")
+    for name, value in [
+        ("crossover_rate", crossover_rate),
+        ("mutation_rate", mutation_rate),
+    ]:
+
+        if (
+            not isinstance(value, numbers.Real)
+            or isinstance(value, bool)
+            or not math.isfinite(value)
+            or not 0 <= value <= 1
+        ):
+            raise ValueError(
+                f"{name} must be between 0 and 1."
+            )
 
 
-# --------------------------------------------------
-# 9. Main Genetic Algorithm
-# --------------------------------------------------
+# ==========================================================
+# 10. MAIN GA
+# ==========================================================
 
-def run_ga(context, pop_size=80, generations=120, tournament_k=3,
-           crossover_rate=0.85, mutation_rate=0.15, elite=2, seed=42,
-           seed_baseline=True,
-           skip_penalty_per_priority=DEFAULT_SKIP_PENALTY_PER_PRIORITY,
-           verbose=True):
-    """
-    seed_baseline:             put the baseline schedule in the initial population
-                               (it is checked for violations first).
-    skip_penalty_per_priority: fitness cost of skipping an optional appliance,
-                               per priority point (0 disables the penalty).
-    For a fair GA vs MA comparison use the same settings in both.
-    """
+def run_ga(
+    context,
+    pop_size=80,
+    generations=120,
+    tournament_k=3,
+    crossover_rate=0.85,
+    mutation_rate=0.15,
+    elite=2,
+    seed=42,
+    seed_baseline=True,
+    skip_penalty_per_priority=DEFAULT_SKIP_PENALTY_PER_PRIORITY,
+    fitness_function=None,
+    verbose=True,
+):
 
-    validate_parameters(pop_size, generations, tournament_k,
-                        crossover_rate, mutation_rate, elite)
+    validate_parameters(
+        pop_size,
+        generations,
+        tournament_k,
+        crossover_rate,
+        mutation_rate,
+        elite,
+    )
+
+    if (
+        not isinstance(skip_penalty_per_priority, numbers.Real)
+        or isinstance(skip_penalty_per_priority, bool)
+        or not math.isfinite(skip_penalty_per_priority)
+        or skip_penalty_per_priority < 0
+    ):
+        raise ValueError(
+            "skip_penalty_per_priority must be finite and >= 0."
+        )
 
     rng = random.Random(seed)
-    if (not isinstance(skip_penalty_per_priority, numbers.Real)
-            or isinstance(skip_penalty_per_priority, bool)
-            or not math.isfinite(skip_penalty_per_priority)
-            or skip_penalty_per_priority < 0):
-        raise ValueError(
-            "skip_penalty_per_priority must be a finite number >= 0."
-        )
 
     space = build_gene_space(context)
-    cache = {}
 
-    # ---- initial population
+    evaluation_cache = {}
+
+    # ------------------------------------------------------
+    # Initial population
+    # ------------------------------------------------------
+
     population = []
+
     if seed_baseline:
-        baseline_check = evaluate_schedule(context["baseline_schedule"], context)
-        if baseline_check["violations"]:
-            raise ValueError(
-                "The baseline schedule violates hard constraints, so it "
-                f"cannot seed the GA: {baseline_check['violations']}"
-            )
-        population.append(
-            encode_baseline_schedule(context["baseline_schedule"], space)
+
+        baseline_evaluation = evaluate_schedule(
+            context["baseline_schedule"],
+            context,
         )
+
+        if baseline_evaluation["violations"]:
+
+            raise ValueError(
+                "Baseline violates hard constraints: "
+                f"{baseline_evaluation['violations']}"
+            )
+
+        population.append(
+            encode_baseline_schedule(
+                context["baseline_schedule"],
+                space,
+            )
+        )
+
     while len(population) < pop_size:
-        population.append(random_individual(space, rng))
 
-    history = {"best": [], "mean": []}
-    best_individual, best_fitness, best_evaluation = None, float("inf"), None
+        population.append(
+            random_individual(
+                space,
+                rng,
+            )
+        )
 
-    # ---- evolution loop
+    # ------------------------------------------------------
+    # History
+    # ------------------------------------------------------
+
+    history = {
+        "best_fitness": [],
+        "mean_fitness": [],
+        "best_cost": [],
+        "mean_cost": [],
+        "best_peak": [],
+        "mean_peak": [],
+        "mean_violations": [],
+        "feasible_ratio": [],
+    }
+
+    best_individual = None
+    best_fitness = float("inf")
+    best_evaluation = None
+
+    # ------------------------------------------------------
+    # Evolution
+    # ------------------------------------------------------
+
     for generation in range(generations):
 
-        scored = [fitness_with_penalty(ind, space, context, cache,
-                                       skip_penalty_per_priority)
-                  for ind in population]
-        fitnesses = [r[0] for r in scored]
+        evaluations, fitnesses, population_metrics = (
+            score_population(
+                population,
+                space,
+                context,
+                generation,
+                generations,
+                evaluation_cache,
+                skip_penalty_per_priority,
+                fitness_function,
+            )
+        )
 
-        best_index = int(np.argmin(fitnesses))
-        if fitnesses[best_index] < best_fitness:
-            best_fitness = fitnesses[best_index]
-            best_individual = copy_individual(population[best_index])
-            best_evaluation = scored[best_index][1]
+        best_index = int(
+            np.argmin(fitnesses)
+        )
 
-        history["best"].append(best_fitness)
-        history["mean"].append(float(np.mean(fitnesses)))
+        current_best_fitness = fitnesses[best_index]
 
-        if verbose and (generation % 20 == 0 or generation == generations - 1):
-            print(f"Generation {generation:3d} | Best: {best_fitness:.4f} "
-                  f"| Mean: {np.mean(fitnesses):.4f}")
+        if current_best_fitness < best_fitness:
+
+            best_fitness = current_best_fitness
+
+            best_individual = copy_individual(
+                population[best_index]
+            )
+
+            best_evaluation = dict(
+                evaluations[best_index]
+            )
+
+            best_evaluation["fitness"] = best_fitness
+
+        # Generation history
+        history["best_fitness"].append(
+            float(best_fitness)
+        )
+
+        history["mean_fitness"].append(
+            float(np.mean(fitnesses))
+        )
+
+        history["best_cost"].append(
+            population_metrics["best_cost"]
+        )
+
+        history["mean_cost"].append(
+            population_metrics["mean_cost"]
+        )
+
+        history["best_peak"].append(
+            population_metrics["best_peak"]
+        )
+
+        history["mean_peak"].append(
+            population_metrics["mean_peak"]
+        )
+
+        history["mean_violations"].append(
+            population_metrics["mean_violation_count"]
+        )
+
+        history["feasible_ratio"].append(
+            population_metrics["feasible_ratio"]
+        )
+
+        if verbose and (
+            generation % 20 == 0
+            or generation == generations - 1
+        ):
+
+            print(
+                f"Generation {generation:3d} | "
+                f"Best fitness: {best_fitness:.4f} | "
+                f"Mean fitness: {np.mean(fitnesses):.4f} | "
+                f"Feasible: {population_metrics['feasible_ratio']:.2%}"
+            )
 
         if generation == generations - 1:
             break
 
-        # elitism
-        new_population = [copy_individual(population[i])
-                          for i in np.argsort(fitnesses)[:elite]]
+        # --------------------------------------------------
+        # Elitism
+        # --------------------------------------------------
+
+        elite_indices = np.argsort(fitnesses)[:elite]
+
+        new_population = [
+            copy_individual(population[index])
+            for index in elite_indices
+        ]
+
+        # --------------------------------------------------
+        # Selection, crossover, mutation
+        # --------------------------------------------------
 
         while len(new_population) < pop_size:
-            p1 = tournament_select(population, fitnesses, tournament_k, rng)
-            p2 = tournament_select(population, fitnesses, tournament_k, rng)
+
+            parent1 = tournament_select(
+                population,
+                fitnesses,
+                tournament_k,
+                rng,
+            )
+
+            parent2 = tournament_select(
+                population,
+                fitnesses,
+                tournament_k,
+                rng,
+            )
 
             if rng.random() < crossover_rate:
-                c1, c2 = crossover(p1, p2, rng)
-            else:
-                c1, c2 = copy_individual(p1), copy_individual(p2)
 
-            new_population.append(mutate(c1, space, mutation_rate, rng))
+                child1, child2 = crossover(
+                    parent1,
+                parent2,
+                rng,
+                )
+
+            else:
+
+                child1 = copy_individual(parent1)
+                child2 = copy_individual(parent2)
+
+            child1 = mutate(
+                child1,
+                space,
+                mutation_rate,
+                rng,
+            )
+
+            new_population.append(child1)
+
             if len(new_population) < pop_size:
-                new_population.append(mutate(c2, space, mutation_rate, rng))
+
+                child2 = mutate(
+                    child2,
+                    space,
+                    mutation_rate,
+                    rng,
+                )
+
+                new_population.append(child2)
 
         population = new_population
 
     if best_individual is None:
-        raise RuntimeError("The GA did not produce a solution.")
+        raise RuntimeError(
+            "GA did not produce a solution."
+        )
+
+    best_schedule = decode(
+        best_individual,
+        space,
+    )
 
     return {
         "best_individual": best_individual,
-        "best_schedule": decode(best_individual, space),
+        "best_schedule": best_schedule,
         "best_fitness": best_fitness,
         "best_eval": best_evaluation,
         "history": history,
         "space": space,
-        "evaluations_simulated": len(cache),
+        "evaluations_simulated": len(evaluation_cache),
         "evaluations_requested": pop_size * generations,
     }
 
 
-# --------------------------------------------------
-# 10. Run GA Directly
-# --------------------------------------------------
+# ==========================================================
+# 11. RUN DIRECTLY
+# ==========================================================
 
 if __name__ == "__main__":
 
@@ -616,34 +1201,91 @@ if __name__ == "__main__":
 
     for scenario in ["sunny", "cloudy", "rainy"]:
 
-        print(f"\n========== {scenario.upper()} SCENARIO ==========")
+        print(
+            f"\n========== {scenario.upper()} SCENARIO =========="
+        )
 
-        context = build_evaluation_context(data, solar_scenario=scenario)
-        result = run_ga(context, seed=42, verbose=False)
+        context = build_evaluation_context(
+            data,
+            solar_scenario=scenario,
+        )
+
+        result = run_ga(
+            context,
+            seed=42,
+            verbose=False,
+        )
+
         evaluation = result["best_eval"]
 
         if evaluation["violations"]:
+
             print("No feasible solution was found.")
             print(evaluation["violations"])
             continue
 
-        cost_saving = (1 - evaluation["total_cost"] / context["baseline_cost"]) * 100
-        peak_reduction = (1 - evaluation["peak_grid_load"] / context["baseline_peak"]) * 100
+        cost_saving = (
+            1 - evaluation["total_cost"]
+            / context["baseline_cost"]
+        ) * 100
 
-        print(f"Baseline cost:  {context['baseline_cost']:.2f}")
-        print(f"GA cost:        {evaluation['total_cost']:.2f}")
-        print(f"Cost saving:    {cost_saving:.2f}%")
-        print(f"\nBaseline peak:  {context['baseline_peak']:.2f}")
-        print(f"GA peak:        {evaluation['peak_grid_load']:.2f}")
-        print(f"Peak reduction: {peak_reduction:.2f}%")
-        print(f"\nBest fitness:   {result['best_fitness']:.4f} "
-              f"(base {evaluation['base_fitness']:.4f} + "
-              f"service penalty {evaluation['service_penalty']:.2f})")
-        print(f"Simulations:    {result['evaluations_simulated']} / "
-              f"{result['evaluations_requested']}")
+        peak_reduction = (
+            1 - evaluation["peak_grid_load"]
+            / context["baseline_peak"]
+        ) * 100
+
+        print(
+            f"Baseline cost:  "
+            f"{context['baseline_cost']:.2f}"
+        )
+
+        print(
+            f"GA cost:        "
+            f"{evaluation['total_cost']:.2f}"
+        )
+
+        print(
+            f"Cost saving:    "
+            f"{cost_saving:.2f}%"
+        )
+
+        print(
+            f"\nBaseline peak:  "
+            f"{context['baseline_peak']:.2f}"
+        )
+
+        print(
+            f"GA peak:        "
+            f"{evaluation['peak_grid_load']:.2f}"
+        )
+
+        print(
+            f"Peak reduction: "
+            f"{peak_reduction:.2f}%"
+        )
+
+        print(
+            f"\nBest fitness:   "
+            f"{result['best_fitness']:.4f}"
+        )
+
+        print(
+            f"Simulations:    "
+            f"{result['evaluations_simulated']} / "
+            f"{result['evaluations_requested']}"
+        )
 
         print("\nBest Schedule:")
-        print(result["best_schedule"].to_string(index=False))
+
+        print(
+            result["best_schedule"].to_string(index=False)
+        )
 
         print("\nNumber of runs per appliance:")
-        print(result["best_schedule"].groupby("appliance_name").size().to_string())
+
+        print(
+            result["best_schedule"]
+            .groupby("appliance_name")
+            .size()
+            .to_string()
+        )
