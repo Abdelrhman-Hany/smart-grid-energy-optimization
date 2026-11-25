@@ -5,7 +5,10 @@ import numbers
 import numpy as np
 import pandas as pd
 
-from src.modeling.fitness import evaluate_schedule
+from src.modeling.fitness import (
+    evaluate_schedule,
+    create_adaptive_fitness
+)
 from src.modeling.feasibility import (
     get_feasible_start_times_uninterruptible,
     get_feasible_hours_interruptible,
@@ -952,6 +955,9 @@ def run_ga(
             "skip_penalty_per_priority must be finite and >= 0."
         )
 
+    if fitness_function is None:
+        fitness_function = create_adaptive_fitness(context)
+
     rng = random.Random(seed)
 
     space = build_gene_space(context)
@@ -1038,7 +1044,32 @@ def run_ga(
 
         current_best_fitness = fitnesses[best_index]
 
-        if current_best_fitness < best_fitness:
+        if best_individual is not None:
+
+            previous_best_evaluation = evaluate_individual(
+                best_individual,
+                space,
+                context,
+                evaluation_cache,
+                skip_penalty_per_priority
+            )
+
+            previous_best_fitness = calculate_fitness(
+                previous_best_evaluation,
+                generation,
+                generations,
+                population_metrics,
+                fitness_function
+            )
+
+        else:
+            previous_best_fitness = float("inf")
+
+
+        if (
+            best_individual is None
+            or current_best_fitness < previous_best_fitness
+        ):
 
             best_fitness = current_best_fitness
 
@@ -1048,6 +1079,14 @@ def run_ga(
 
             best_evaluation = dict(
                 evaluations[best_index]
+            )
+
+        else:
+
+            best_fitness = previous_best_fitness
+
+            best_evaluation = dict(
+                previous_best_evaluation
             )
 
             best_evaluation["fitness"] = best_fitness
