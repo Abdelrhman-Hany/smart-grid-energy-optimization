@@ -3,7 +3,7 @@ import math
 
 from src.modeling.appliance_model import build_appliance_model
 from src.models.baseline import create_baseline_schedule
-from src.simulation.simulator import simulate_day
+from src.evaluation.simulator import simulate_day
 from src.modeling.constraint_checker import check_hard_constraints
 
 
