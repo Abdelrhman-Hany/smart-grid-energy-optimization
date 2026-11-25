@@ -1,4 +1,6 @@
 
+import math
+
 from src.modeling.appliance_model import build_appliance_model
 from src.models.baseline import create_baseline_schedule
 from src.simulation.simulator import simulate_day
@@ -62,6 +64,14 @@ def evaluate_schedule(schedule, context):
 
     total_cost = float(results["total_cost"])
     peak_grid_load = float(results["peak_grid_load"])
+
+    if (
+        not math.isfinite(total_cost)
+        or not math.isfinite(peak_grid_load)
+        or total_cost < 0
+        or peak_grid_load < 0
+    ):
+        raise ValueError("Simulation returned invalid metrics.")
 
     normalized_cost = total_cost / context["baseline_cost"]
     normalized_peak = peak_grid_load / context["baseline_peak"]
