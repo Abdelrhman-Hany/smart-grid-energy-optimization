@@ -10,25 +10,21 @@ from src.modeling.fitness import (
     create_adaptive_fitness,
 )
 
-from .a1_helpers import copy_individual
-from .a2_gene_space import build_gene_space
-from .a3_population import random_individual
-from .a4_encoding import (
+from .genetic_algorithm import (
+    copy_individual,
+    build_gene_space,
+    random_individual,
     decode,
     encode_baseline_schedule,
-)
-from .a5_evaluation import (
     DEFAULT_SKIP_PENALTY_PER_PRIORITY,
     evaluate_individual,
-)
-from .a6_selection import (
     calculate_fitness,
     score_population,
     tournament_select,
+    crossover,
+    mutate,
+    validate_parameters,
 )
-from .a7_crossover import crossover
-from .a8_mutation import mutate
-from .a9_validation import validate_parameters
 
 
 def run_ga(
