@@ -78,7 +78,7 @@ def main(run_convergence=False):
     #     print(f"Saved -> {PLOTS_DIR / f'sensitivity_{param}.png'}")
 
     if run_convergence:
-        from src.models.ga import run_ga
+        from src.models.genetic_algorithm import run_ga
         from src.models.ma import run_ma
 
         print("\nRunning GA & MA once for Sunny scenario to record generation curves...")
