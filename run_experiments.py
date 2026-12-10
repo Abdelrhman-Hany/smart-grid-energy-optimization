@@ -7,8 +7,8 @@ import time
 
 from src.data_uploader import load_data
 from src.modeling.fitness import build_evaluation_context
-from src.models.ga import run_ga
-from src.models.ga.genetic_algorithm import evaluate_individual
+from src.models.genetic_algorithm import run_ga
+from src.models.genetic_algorithm.a5_evaluation import evaluate_individual
 from src.models.ma import run_ma
 
 GA_PARAMS = dict(pop_size=50, generations=100)
