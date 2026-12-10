@@ -1,17 +1,3 @@
-"""
-All the LOCAL SEARCH building blocks of the Memetic Algorithm.
-
-A local search takes ONE schedule and improves it with small moves
-(hill climbing).  This file has 4 parts:
-
-  1. Moves        neighbors_unint / neighbors_int / relocation_neighbors
-                  = which small changes are we allowed to try?
-  2. FastEvaluator  scores a schedule with numpy (microseconds, no pandas)
-  3. fast_local_search   the MAIN local search (used by run_ma by default)
-  4. local_search        the first SLOW version (kept only for comparison,
-                         run_ma(..., ls_mode="basic"))
-"""
-
 import numpy as np
 
 from src.evaluation.load_calculator import calculate_fixed_load
@@ -33,12 +19,7 @@ from src.models.genetic_algorithm.a5_evaluation import (
 # ==========================================================
 
 def neighbors_unint(gene, appliance, radius):
-    """
-    gene = list of start hours, e.g. [11].
-    Neighbour = same gene but ONE start hour moved by -radius..+radius hours.
-    A move is kept only if the new start is an allowed hour and the run does
-    not overlap another run of the same appliance.
-    """
+    
     duration = appliance["duration"]
     options = set(appliance["options"])
     result = []
@@ -64,13 +45,7 @@ def neighbors_unint(gene, appliance, radius):
 
 
 def neighbors_int(gene, appliance, radius):
-    """
-    gene = list of runs, each run is a list of hours, e.g. [[9, 10, 11]].
-    Two kinds of small moves:
-      (a) move ONE hour of a run by -radius..+radius
-      (b) shift the WHOLE run by -radius..+radius
-    New hours must be allowed and must not be used by another run.
-    """
+   
     options = set(appliance["options"])
     result = []
 
@@ -98,7 +73,7 @@ def neighbors_int(gene, appliance, radius):
                 new_run.sort()
                 result.append(normalize_gene(other_runs + [new_run]))
 
-            # (b) shift the whole run
+            
             shifted = [h + step for h in run]
 
             if all(h in options and h not in other_hours for h in shifted):
@@ -164,8 +139,10 @@ def relocation_neighbors(gene, appliance, hours):
 
 class FastEvaluator:
     """
-    Computes the SAME fixed objective as evaluate_individual() but with numpy
-    only (no pandas), so a neighbour can be scored in microseconds.
+    Computes the SAME objective as the adaptive fitness
+    (cost_weight * cost/baseline + peak_weight * peak/baseline + penalty)
+    but with numpy only (no pandas), so a neighbour can be scored in
+    microseconds.  The weights are set with set_weights().
 
     It assumes the schedule is feasible.  That is safe inside the local search
     because every neighbour is built to respect the allowed hours, the number
@@ -200,6 +177,16 @@ class FastEvaluator:
         self.space = space
         self.power = [float(power[a["appliance_id"]]) for a in space]
         self.skip_penalty = skip_penalty_per_priority
+
+        # Objective weights. 0.5/0.5 = the old FIXED objective.
+        # run_ma changes them every generation (adaptive fitness).
+        self.cost_weight = 0.5
+        self.peak_weight = 0.5
+
+    def set_weights(self, cost_weight, peak_weight):
+        """Use the adaptive weights of the current generation."""
+        self.cost_weight = float(cost_weight)
+        self.peak_weight = float(peak_weight)
 
     def gene_profile(self, g_i, gene):
         """24-hour load (kW) produced by ONE appliance's gene."""
@@ -236,7 +223,10 @@ class FastEvaluator:
         grid = np.maximum(0.0, self.static + profiles - self.solar)
         cost = grid @ self.price
         peak = grid.max(axis=1)
-        fit = 0.5 * cost / self.base_cost + 0.5 * peak / self.base_peak
+        fit = (
+            self.cost_weight * cost / self.base_cost
+            + self.peak_weight * peak / self.base_peak
+        )
         sq = (grid ** 2).sum(axis=1)     # tie-breaker: smaller = flatter grid load
         return fit, cost, peak, sq
 
@@ -349,6 +339,10 @@ def local_search(
     skip_penalty_per_priority=DEFAULT_SKIP_PENALTY_PER_PRIORITY,
     radius=2,
     max_passes=3,
+    fitness_function=None,
+    generation=0,
+    generations=1,
+    population_metrics=None,
 ):
     """
     Improve one individual by small time shifts.
@@ -357,15 +351,24 @@ def local_search(
     beats the current schedule.  Repeat over all appliances until a full pass
     brings no improvement (or max_passes is reached).
 
-    The score used here is evaluate_individual(...)["fitness"]: a FIXED
-    objective (0.5*cost + 0.5*peak, + service penalty) so that comparisons
-    inside the local search are consistent.
+    The score is the ADAPTIVE fitness: fitness_function(evaluation,
+    generation, generations, population_metrics), the same function the GA
+    uses.  The metrics are frozen for the whole call, so every comparison
+    inside one local search uses the same weights.  If fitness_function is
+    None it falls back to the fixed objective (0.5*cost + 0.5*peak).
     """
-    current = copy_individual(individual)
+    def score(ind):
+        evaluation = evaluate_individual(
+            ind, space, context, evaluation_cache, skip_penalty_per_priority
+        )
+        if fitness_function is None:
+            return evaluation["fitness"]
+        return fitness_function(
+            evaluation, generation, generations, population_metrics
+        )
 
-    current_fit = evaluate_individual(
-        current, space, context, evaluation_cache, skip_penalty_per_priority
-    )["fitness"]
+    current = copy_individual(individual)
+    current_fit = score(current)
 
     for _ in range(max_passes):
 
@@ -390,10 +393,7 @@ def local_search(
 
                 trial = current[:g_i] + [candidate] + current[g_i + 1:]
 
-                fit = evaluate_individual(
-                    trial, space, context, evaluation_cache,
-                    skip_penalty_per_priority,
-                )["fitness"]
+                fit = score(trial)
 
                 if fit < best_fit - 1e-12:
                     best_fit = fit

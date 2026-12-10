@@ -1,4 +1,3 @@
-
 import csv
 import os
 import pickle
@@ -16,7 +15,7 @@ GA_PARAMS = dict(pop_size=50, generations=100)
 MA_PARAMS = dict(
     pop_size=50, generations=100,
     ls_rate=0.3, ls_radius=2, ls_mode="fast",
-    ls_relocate=True, ls_tiebreak=True,
+    ls_relocate=True, ls_tiebreak=True, ls_adaptive=True,
 )
 
 RESULTS_DIR = "results"
