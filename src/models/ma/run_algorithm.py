@@ -3,20 +3,26 @@ import random
 import numpy as np
 
 from src.modeling.fitness import create_adaptive_fitness
-from src.models.ga.genetic_algorithm import (
-    DEFAULT_SKIP_PENALTY_PER_PRIORITY,
-    build_gene_space,
-    random_individual,
+from src.models.genetic_algorithm.a1_helpers import copy_individual
+from src.models.genetic_algorithm.a2_gene_space import build_gene_space
+from src.models.genetic_algorithm.a3_population import random_individual
+from src.models.genetic_algorithm.a4_encoding import (
     encode_baseline_schedule,
-    evaluate_individual,
-    score_population,
-    tournament_select,
-    crossover,
-    mutate,
-    validate_parameters,
-    copy_individual,
     decode,
 )
+from src.models.genetic_algorithm.a5_evaluation import (
+    DEFAULT_SKIP_PENALTY_PER_PRIORITY,
+    evaluate_individual,
+)
+from src.models.genetic_algorithm.a6_selection import (
+    score_population,
+    tournament_select,
+)
+from src.models.genetic_algorithm.a7_crossover import crossover
+from src.models.genetic_algorithm.a8_mutation import mutate
+from src.models.genetic_algorithm.a9_validation import validate_parameters
+
+
 from .local_search import (
     FastEvaluator,
     fast_local_search,

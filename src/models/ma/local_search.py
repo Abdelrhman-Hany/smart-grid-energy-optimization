@@ -15,13 +15,16 @@ A local search takes ONE schedule and improves it with small moves
 import numpy as np
 
 from src.evaluation.load_calculator import calculate_fixed_load
-from src.models.ga.genetic_algorithm import (
-    DEFAULT_SKIP_PENALTY_PER_PRIORITY,
+from src.models.genetic_algorithm.a1_helpers import (
     copy_individual,
-    evaluate_individual,
     is_unint,
     runs_overlap,
     normalize_gene,
+)
+
+from src.models.genetic_algorithm.a5_evaluation import (
+    DEFAULT_SKIP_PENALTY_PER_PRIORITY,
+    evaluate_individual,
 )
 
 
