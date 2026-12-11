@@ -22,7 +22,11 @@ from src.models.genetic_algorithm.a6_selection import (
     score_population,
     tournament_select,
 )
-from src.models.genetic_algorithm.a7_crossover import crossover
+from src.models.genetic_algorithm.a7_crossover import (
+    one_point_crossover,
+    two_point_crossover,
+    uniform_crossover,
+)
 from src.models.genetic_algorithm.a8_mutation import mutate
 from src.models.genetic_algorithm.a9_validation import validate_parameters
 
@@ -38,10 +42,12 @@ def run_ma(
     context,
     pop_size=80,
     generations=120,
-    tournament_k=3,
-    crossover_rate=0.85,
-    mutation_rate=0.15,
-    elite=2,
+    tournament_k=2,
+    crossover_rate=0.95,
+    mutation_rate=0.25,
+    elite=4,
+    crossover_method="one_point",
+    mutation_method="shift_only",
     ls_rate=0.3,
     ls_radius=2,
     ls_max_passes=3,
@@ -63,6 +69,24 @@ def run_ma(
         pop_size, generations, tournament_k,
         crossover_rate, mutation_rate, elite,
     )
+
+    crossover_functions = {
+        "uniform": uniform_crossover,
+        "one_point": one_point_crossover,
+        "two_point": two_point_crossover,
+    }
+
+    if crossover_method not in crossover_functions:
+        raise ValueError(
+            "crossover_method must be 'uniform', 'one_point', or 'two_point'."
+        )
+
+    if mutation_method not in ("current", "shift_only", "add_remove"):
+        raise ValueError(
+            "mutation_method must be 'current', 'shift_only', or 'add_remove'."
+        )
+
+    crossover = crossover_functions[crossover_method]
 
     if not 0 <= ls_rate <= 1:
         raise ValueError("ls_rate must be between 0 and 1.")
@@ -165,10 +189,10 @@ def run_ma(
                 child1 = copy_individual(parent1)
                 child2 = copy_individual(parent2)
 
-            new_population.append(mutate(child1, space, mutation_rate, rng))
+            new_population.append(mutate(child1, space, mutation_rate, rng, mutation_method=mutation_method))
 
             if len(new_population) < pop_size:
-                new_population.append(mutate(child2, space, mutation_rate, rng))
+                new_population.append(mutate(child2, space, mutation_rate, rng, mutation_method=mutation_method))
 
         # ---- NEW: local search on (some of) the children ----
         # Adaptive: the local search uses the SAME weights as this
@@ -203,32 +227,48 @@ def run_ma(
 
     # ---------------- final polish of the best solution ----------------
     if final_polish:
-        # Polish with the weights of the LAST generation, so polished_fit is
-        # on the same scale as best_fitness (also scored with those weights).
-        last_w = calculate_adaptive_weights(population_metrics)
-        evaluator.set_weights(*last_w)
+        # The polish uses the same weights as the local search inside the
+        # generations: adaptive weights of the LAST generation, or 0.5/0.5
+        # when ls_adaptive=False.
+        if ls_adaptive:
+            polish_weights = calculate_adaptive_weights(population_metrics)
+            polish_fitness = fitness_function
+        else:
+            polish_weights = (0.5, 0.5)
+            polish_fitness = None
+
+        evaluator.set_weights(*polish_weights)
 
         if ls_mode == "fast":
-            polished, polished_fit = fast_local_search(
+            polished, _ = fast_local_search(
                 best_individual, evaluator, ls_radius,
                 ls_relocate, ls_tiebreak, max_iters=300,
             )
         else:
-            polished, polished_fit = local_search(
+            polished, _ = local_search(
                 best_individual, space, context, evaluation_cache,
                 skip_penalty_per_priority, ls_radius, max_passes=10,
-                fitness_function=fitness_function,
+                fitness_function=polish_fitness,
                 generation=generations - 1, generations=generations,
                 population_metrics=population_metrics,
             )
 
+        # Accept the polished schedule only if it is better according to the
+        # SAME fitness used to track best_fitness (fitness_function with the
+        # last generation's metrics), whatever the local search used.
+        polished_evaluation = evaluate_individual(
+            polished, space, context, evaluation_cache,
+            skip_penalty_per_priority,
+        )
+        polished_fit = calculate_fitness(
+            polished_evaluation, generations - 1, generations,
+            population_metrics, fitness_function,
+        )
+
         if polished_fit < best_fitness:
             best_individual = polished
             best_fitness = polished_fit
-            best_evaluation = evaluate_individual(
-                polished, space, context, evaluation_cache,
-                skip_penalty_per_priority,
-            )
+            best_evaluation = polished_evaluation
             best_evaluation["fitness"] = best_fitness
             history["best_fitness"][-1] = float(best_fitness)
 
