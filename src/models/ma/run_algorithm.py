@@ -2,7 +2,10 @@ import random
 
 import numpy as np
 
-from src.modeling.fitness import create_adaptive_fitness
+from src.modeling.fitness import (
+    calculate_adaptive_weights,
+    create_adaptive_fitness,
+)
 from src.models.genetic_algorithm.a1_helpers import copy_individual
 from src.models.genetic_algorithm.a2_gene_space import build_gene_space
 from src.models.genetic_algorithm.a3_population import random_individual
@@ -15,6 +18,7 @@ from src.models.genetic_algorithm.a5_evaluation import (
     evaluate_individual,
 )
 from src.models.genetic_algorithm.a6_selection import (
+    calculate_fitness,
     score_population,
     tournament_select,
 )
@@ -45,6 +49,7 @@ def run_ma(
     ls_relocate=True,
     ls_tiebreak=True,
     ls_max_iters=60,
+    ls_adaptive=True,
     final_polish=True,
     seed=42,
     seed_baseline=True,
@@ -82,8 +87,8 @@ def run_ma(
         population.append(random_individual(space, rng))
 
     history = {
-        "best_fitness": [],      # best-so-far, fixed objective
-        "mean_fitness": [],      # population mean, fixed objective
+        "best_fitness": [],      # best individual, adaptive fitness
+        "mean_fitness": [],      # population mean, adaptive fitness
         "simulations": [],       # unique schedules simulated so far
     }
 
@@ -95,23 +100,41 @@ def run_ma(
     # ---------------- evolution ----------------
     for generation in range(generations):
 
-        evaluations, fitnesses, _ = score_population(
+        evaluations, fitnesses, population_metrics = score_population(
             population, space, context, generation, generations,
             evaluation_cache, skip_penalty_per_priority, fitness_function,
         )
 
-        # Track the best individual with the FIXED objective, so values from
-        # different generations can be compared fairly.
-        for individual, evaluation in zip(population, evaluations):
-            if evaluation["fitness"] < best_fitness:
-                best_fitness = evaluation["fitness"]
-                best_individual = copy_individual(individual)
-                best_evaluation = dict(evaluation)
+        # Track the best individual with the ADAPTIVE fitness (same as the GA):
+        # the previous best is re-scored with THIS generation's weights, so it
+        # is compared with the new population on the same scale.
+        best_index = int(np.argmin(fitnesses))
+        current_best_fitness = fitnesses[best_index]
+
+        if best_individual is not None:
+            previous_best_evaluation = evaluate_individual(
+                best_individual, space, context, evaluation_cache,
+                skip_penalty_per_priority,
+            )
+            previous_best_fitness = calculate_fitness(
+                previous_best_evaluation, generation, generations,
+                population_metrics, fitness_function,
+            )
+        else:
+            previous_best_fitness = float("inf")
+
+        if best_individual is None or current_best_fitness < previous_best_fitness:
+            best_fitness = current_best_fitness
+            best_individual = copy_individual(population[best_index])
+            best_evaluation = dict(evaluations[best_index])
+        else:
+            best_fitness = previous_best_fitness
+            best_evaluation = dict(previous_best_evaluation)
+
+        best_evaluation["fitness"] = best_fitness
 
         history["best_fitness"].append(float(best_fitness))
-        history["mean_fitness"].append(
-            float(np.mean([e["fitness"] for e in evaluations]))
-        )
+        history["mean_fitness"].append(float(np.mean(fitnesses)))
         history["simulations"].append(len(evaluation_cache))
 
         if verbose and (generation % 20 == 0 or generation == generations - 1):
@@ -148,6 +171,16 @@ def run_ma(
                 new_population.append(mutate(child2, space, mutation_rate, rng))
 
         # ---- NEW: local search on (some of) the children ----
+        # Adaptive: the local search uses the SAME weights as this
+        # generation's fitness (computed from the population metrics).
+        if ls_adaptive:
+            cost_w, peak_w = calculate_adaptive_weights(population_metrics)
+        else:
+            cost_w, peak_w = 0.5, 0.5          # old fixed objective
+
+        evaluator.set_weights(cost_w, peak_w)
+        ls_fitness = fitness_function if ls_adaptive else None
+
         for i in range(elite, len(new_population)):
 
             if rng.random() < ls_rate:
@@ -161,6 +194,8 @@ def run_ma(
                     new_population[i], _ = local_search(
                         new_population[i], space, context, evaluation_cache,
                         skip_penalty_per_priority, ls_radius, ls_max_passes,
+                        ls_fitness, generation, generations,
+                        population_metrics,
                     )
                 ls_calls += 1
 
@@ -168,6 +203,11 @@ def run_ma(
 
     # ---------------- final polish of the best solution ----------------
     if final_polish:
+        # Polish with the weights of the LAST generation, so polished_fit is
+        # on the same scale as best_fitness (also scored with those weights).
+        last_w = calculate_adaptive_weights(population_metrics)
+        evaluator.set_weights(*last_w)
+
         if ls_mode == "fast":
             polished, polished_fit = fast_local_search(
                 best_individual, evaluator, ls_radius,
@@ -177,6 +217,9 @@ def run_ma(
             polished, polished_fit = local_search(
                 best_individual, space, context, evaluation_cache,
                 skip_penalty_per_priority, ls_radius, max_passes=10,
+                fitness_function=fitness_function,
+                generation=generations - 1, generations=generations,
+                population_metrics=population_metrics,
             )
 
         if polished_fit < best_fitness:
@@ -186,6 +229,8 @@ def run_ma(
                 polished, space, context, evaluation_cache,
                 skip_penalty_per_priority,
             )
+            best_evaluation["fitness"] = best_fitness
+            history["best_fitness"][-1] = float(best_fitness)
 
     return {
         "best_individual": best_individual,
