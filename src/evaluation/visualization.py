@@ -660,41 +660,41 @@ def plot_convergence_comparison(
 # Expected columns in sensitivity_df:['param_name', 'param_value', 'algo', 'fitness', 'cost', 'peak']
 
 
-# def plot_parameter_sensitivity(
-#     sensitivity_df,
-#     param_name,
-#     metric="fitness",
-#     save_path=None,
-#     close=True,
-# ):
-#     sub = sensitivity_df[sensitivity_df["param_name"] == param_name].copy()
-#     if sub.empty:
-#         raise ValueError(f"No rows found for param_name='{param_name}'.")
+def plot_parameter_sensitivity(
+    sensitivity_df,
+    param_name,
+    metric="fitness",
+    save_path=None,
+    close=True,
+):
+    sub = sensitivity_df[sensitivity_df["param_name"] == param_name].copy()
+    if sub.empty:
+        raise ValueError(f"No rows found for param_name='{param_name}'.")
 
-#     fig, ax = plt.subplots(figsize=(9, 5))
+    fig, ax = plt.subplots(figsize=(9, 5))
 
-#     for algo in ("GA", "MA"):
-#         algo_df = sub[sub["algo"] == algo]
-#         if algo_df.empty:
-#             continue
-#         grouped = algo_df.groupby("param_value")[metric].agg(["mean", "std"]).reset_index()
-#         grouped["std"] = grouped["std"].fillna(0.0)
-#         ax.errorbar(
-#             grouped["param_value"].astype(str),
-#             grouped["mean"],
-#             yerr=grouped["std"],
-#             marker="o",
-#             capsize=4,
-#             linewidth=2,
-#             color=COLORS.get(algo, COLORS["accent"]),
-#             label=f"{algo} (Mean ± Std)",
-#         )
+    for algo in ("GA", "MA"):
+        algo_df = sub[sub["algo"] == algo]
+        if algo_df.empty:
+            continue
+        grouped = algo_df.groupby("param_value")[metric].agg(["mean", "std"]).reset_index()
+        grouped["std"] = grouped["std"].fillna(0.0)
+        ax.errorbar(
+            grouped["param_value"].astype(str),
+            grouped["mean"],
+            yerr=grouped["std"],
+            marker="o",
+            capsize=4,
+            linewidth=2,
+            color=COLORS.get(algo, COLORS["accent"]),
+            label=f"{algo} (Mean ± Std)",
+        )
 
-#     ax.set_title(f"Parameter Sensitivity: {param_name} vs {metric.capitalize()}", fontsize=13, fontweight="bold")
-#     ax.set_xlabel(param_name, fontsize=11)
-#     ax.set_ylabel(metric.capitalize(), fontsize=11)
-#     ax.grid(True, linestyle=":", alpha=0.5)
-#     ax.legend(fontsize=10)
+    ax.set_title(f"Parameter Sensitivity: {param_name} vs {metric.capitalize()}", fontsize=13, fontweight="bold")
+    ax.set_xlabel(param_name, fontsize=11)
+    ax.set_ylabel(metric.capitalize(), fontsize=11)
+    ax.grid(True, linestyle=":", alpha=0.5)
+    ax.legend(fontsize=10)
 
-#     return _finalize_figure(fig, save_path=save_path, close=close)
+    return _finalize_figure(fig, save_path=save_path, close=close)
 

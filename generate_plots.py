@@ -65,17 +65,17 @@ def main(run_convergence=False):
     # Guyzzzzzzzzz add results/sensitivity.csv with columns:
     # param_name, param_value, algo, fitness, cost, peak
 
-    # import pandas as pd
-    # from src.evaluation.visualization import plot_parameter_sensitivity
-    # sensitivity_df = pd.read_csv("results/sensitivity.csv")
-    # for param in sensitivity_df["param_name"].unique():
-    #     plot_parameter_sensitivity(
-    #         sensitivity_df,
-    #         param_name=param,
-    #         metric="fitness",
-    #         save_path=PLOTS_DIR / f"sensitivity_{param}.png",
-    #     )
-    #     print(f"Saved -> {PLOTS_DIR / f'sensitivity_{param}.png'}")
+    import pandas as pd
+    from src.evaluation.visualization import plot_parameter_sensitivity
+    sensitivity_df = pd.read_csv("results/sensitivity.csv")
+    for param in sensitivity_df["param_name"].unique():
+        plot_parameter_sensitivity(
+            sensitivity_df,
+            param_name=param,
+            metric="fitness",
+            save_path=PLOTS_DIR / f"sensitivity_{param}.png",
+        )
+        print(f"Saved -> {PLOTS_DIR / f'sensitivity_{param}.png'}")
 
     if run_convergence:
         from src.models.genetic_algorithm import run_ga
