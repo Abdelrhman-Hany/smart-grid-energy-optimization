@@ -12,7 +12,10 @@ from src.modeling.fitness import (
 
 from .a1_helpers import copy_individual
 from .a2_gene_space import build_gene_space
-from .a3_population import random_individual
+from .a3_population import (
+    random_individual,
+    generate_baseline_variants,
+)
 from .a4_encoding import (
     decode,
     encode_baseline_schedule,
@@ -25,25 +28,37 @@ from .a6_selection import (
     calculate_fitness,
     score_population,
     tournament_select,
+    roulette_wheel_select,
 )
-from .a7_crossover import crossover
+from .a7_crossover import (
+    uniform_crossover,
+    one_point_crossover,
+    two_point_crossover,
+)
 from .a8_mutation import mutate
 from .a9_validation import validate_parameters
+from .a10_initialization import select_pareto_candidates
+
+
 
 
 def run_ga(
     context,
-    pop_size=80,
+    pop_size=120,
     generations=120,
-    tournament_k=3,
-    crossover_rate=0.85,
-    mutation_rate=0.15,
-    elite=2,
+    tournament_k=2,
+    crossover_rate=0.95,
+    mutation_rate=0.25,
+    elite=4,
     seed=42,
     seed_baseline=True,
+    initialization_method="random",
     skip_penalty_per_priority=DEFAULT_SKIP_PENALTY_PER_PRIORITY,
     fitness_function=None,
+    selection_method="tournament",
     verbose=True,
+    crossover_method="one_point",
+    mutation_method="shift_only",
 ):
 
     validate_parameters(
@@ -54,6 +69,30 @@ def run_ga(
         mutation_rate,
         elite,
     )
+
+    if selection_method not in ("tournament", "roulette"):
+        raise ValueError(
+           "selection_method must be 'tournament' or 'roulette'."
+        )
+    if initialization_method not in ("random", "hybrid"):
+        raise ValueError(
+           "initialization_method must be 'random' or 'hybrid'."
+         )
+
+
+    if crossover_method not in ("uniform", "one_point", "two_point"):
+        raise ValueError(
+            "crossover_method must be 'uniform', 'one_point', or 'two_point'."
+        )
+
+    if mutation_method not in ("current", "shift_only", "add_remove"):
+        raise ValueError(
+         "mutation_method must be 'current', "
+         "'shift_only', or 'add_remove'."
+        )
+
+
+
 
     if (
         not isinstance(skip_penalty_per_priority, numbers.Real)
@@ -80,6 +119,9 @@ def run_ga(
 
     population = []
 
+    baseline_individual = None
+    initialization_candidates_generated = 0
+
     if seed_baseline:
 
         baseline_evaluation = evaluate_schedule(
@@ -94,21 +136,76 @@ def run_ga(
                 f"{baseline_evaluation['violations']}"
             )
 
-        population.append(
-            encode_baseline_schedule(
-                context["baseline_schedule"],
-                space,
-            )
+        baseline_individual = encode_baseline_schedule(
+            context["baseline_schedule"],
+            space,
         )
 
-    while len(population) < pop_size:
-
         population.append(
-            random_individual(
-                space,
-                rng,
-            )
+            copy_individual(baseline_individual)
         )
+
+    if initialization_method == "random":
+
+        while len(population) < pop_size:
+
+            population.append(
+                random_individual(
+                    space,
+                    rng,
+                )
+            )
+
+    else:
+
+        if baseline_individual is None:
+            raise ValueError(
+                "Hybrid initialization requires seed_baseline=True."
+            )
+
+        candidate_count = min(
+            40,
+            pop_size - len(population)
+        )
+
+        candidates = generate_baseline_variants(
+            baseline_individual,
+            space,
+            candidate_count,
+            mutation_rate,
+            rng,
+        )
+
+        initialization_candidates_generated = len(candidates)
+
+        candidate_evaluations = [
+            evaluate_individual(
+                candidate,
+                space,
+                context,
+                evaluation_cache,
+                skip_penalty_per_priority,
+            )
+            for candidate in candidates
+        ]
+
+        selected_candidates = select_pareto_candidates(
+            candidates,
+            candidate_evaluations,
+            candidate_count,
+        )
+
+        population.extend(selected_candidates)
+
+        while len(population) < pop_size:
+
+            population.append(
+                random_individual(
+                    space,
+                    rng,
+                )
+            )
+
 
     # ------------------------------------------------------
     # History
@@ -264,24 +361,50 @@ def run_ga(
         # --------------------------------------------------
 
         while len(new_population) < pop_size:
+            if selection_method == "tournament":
 
-            parent1 = tournament_select(
-                population,
-                fitnesses,
-                tournament_k,
-                rng,
-            )
+                parent1 = tournament_select(
+                    population,
+                    fitnesses,
+                    tournament_k,
+                    rng,
+                )
 
-            parent2 = tournament_select(
-                population,
-                fitnesses,
-                tournament_k,
-                rng,
-            )
+                parent2 = tournament_select(
+                    population,
+                    fitnesses,
+                    tournament_k,
+                    rng,
+                )
+
+            else:
+
+                parent1 = roulette_wheel_select(
+                    population,
+                    fitnesses,
+                    rng,
+                )
+
+                parent2 = roulette_wheel_select(
+                    population,
+                    fitnesses,
+                    rng,
+                )
+
+
 
             if rng.random() < crossover_rate:
 
-                child1, child2 = crossover(
+                if crossover_method == "uniform":
+                    crossover_function = uniform_crossover
+
+
+                elif crossover_method == "one_point":
+                    crossover_function = one_point_crossover
+
+                else:
+                    crossover_function = two_point_crossover
+                child1, child2 = crossover_function(
                     parent1,
                     parent2,
                     rng,
@@ -297,20 +420,21 @@ def run_ga(
                 space,
                 mutation_rate,
                 rng,
+                mutation_method=mutation_method,
             )
-
             new_population.append(child1)
 
-            if len(new_population) < pop_size:
 
+            if len(new_population) < pop_size:
                 child2 = mutate(
                     child2,
                     space,
                     mutation_rate,
                     rng,
+                    mutation_method=mutation_method,
                 )
-
                 new_population.append(child2)
+
 
         population = new_population
 
@@ -332,5 +456,8 @@ def run_ga(
         "history": history,
         "space": space,
         "evaluations_simulated": len(evaluation_cache),
-        "evaluations_requested": pop_size * generations,
+        "evaluations_requested": (
+            pop_size * generations
+            + initialization_candidates_generated
+        ),
     }

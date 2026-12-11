@@ -149,3 +149,44 @@ def tournament_select(
     )
 
     return population[winner_index]
+
+
+def roulette_wheel_select(
+    population,
+    fitnesses,
+    rng
+):
+    fitness_array = np.asarray(
+        fitnesses,
+        dtype=float
+    )
+
+    if len(population) != len(fitness_array):
+        raise ValueError(
+            "Population and fitnesses must have the same length."
+        )
+
+    if not np.all(np.isfinite(fitness_array)):
+        raise ValueError(
+            "Fitness values must be finite."
+        )
+
+    shifted_fitness = (
+        fitness_array - np.min(fitness_array)
+    )
+
+    weights = 1.0 / (
+        1.0 + shifted_fitness
+    )
+
+    probabilities = (
+        weights / np.sum(weights)
+    )
+
+    selected_index = rng.choices(
+        range(len(population)),
+        weights=probabilities.tolist(),
+        k=1
+    )[0]
+
+    return population[selected_index]

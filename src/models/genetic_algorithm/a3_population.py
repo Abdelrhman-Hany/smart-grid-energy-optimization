@@ -5,7 +5,9 @@ from .a1_helpers import (
     is_unint,
     normalize_gene,
     runs_overlap,
+    individual_key,
 )
+from .a8_mutation import mutate
 
 
 def sample_uninterruptible_starts(appliance, run_count, rng):
@@ -98,3 +100,57 @@ def random_individual(space, rng):
         random_gene(appliance, rng)
         for appliance in space
     ]
+
+
+def generate_baseline_variants(
+    baseline_individual,
+    space,
+    count,
+    mutation_rate,
+    rng,
+):
+    """
+    Generate unique baseline-derived individuals.
+
+    These candidates are created by applying the existing
+    constraint-aware mutation operator to the baseline.
+
+    Hard constraints are evaluated later by the GA.
+    """
+
+    if count < 0:
+        raise ValueError("count must be >= 0.")
+
+    if not 0 <= mutation_rate <= 1:
+        raise ValueError("mutation_rate must be between 0 and 1.")
+
+    candidates = []
+    seen = {
+        individual_key(baseline_individual)
+    }
+
+    max_attempts = count * 20
+
+    attempts = 0
+
+    while (
+        len(candidates) < count
+        and attempts < max_attempts
+    ):
+
+        candidate = mutate(
+            baseline_individual,
+            space,
+            mutation_rate,
+            rng,
+        )
+
+        key = individual_key(candidate)
+
+        if key not in seen:
+            seen.add(key)
+            candidates.append(candidate)
+
+        attempts += 1
+
+    return candidates
