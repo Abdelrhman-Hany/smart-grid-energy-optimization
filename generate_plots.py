@@ -1,6 +1,8 @@
 import argparse
 from pathlib import Path
 
+import pandas as pd
+
 from src.data_uploader import load_data
 from src.evaluation.visualization import (
     build_comparison_summary,
@@ -14,8 +16,10 @@ from src.evaluation.visualization import (
     plot_cost_and_peak_comparison,
     plot_execution_time_comparison,
     plot_load_profile_comparison,
+    plot_parameter_sensitivity,
     plot_savings_and_reduction,
     plot_single_algo_convergence,
+    plot_strategy_comparison,
     save_convergence_csv,
 )
 from src.modeling.fitness import build_evaluation_context
@@ -24,6 +28,8 @@ from src.modeling.fitness import build_evaluation_context
 SCENARIOS = ("sunny", "cloudy", "rainy")
 SEEDS = (1, 2, 3, 4, 5)
 PLOTS_DIR = Path("results") / "plots"
+SENSITIVITY_CSV = Path("results") / "sensitivity.csv"
+STRATEGY_CSV = Path("results") / "strategy_comparison.csv"
 CONVERGENCE_CSV = Path("results") / "convergence_history.csv"
 
 
@@ -44,11 +50,11 @@ def main(run_convergence=False):
     summary_csv = PLOTS_DIR / "comparison_summary.csv"
     summary_df.to_csv(summary_csv, index=False)
 
-    print("\n================ COMPARATIVE RESULTS SUMMARY ================")
+    print("\n COMPARATIVE RESULTS SUMMARY \n")
     print(summary_df.to_string(index=False))
     print(f"\nSaved summary table -> {summary_csv}")
 
-    # 1.Load best saved GA and MA schedules for each weather scenario
+    # Load best saved GA and MA schedules for each weather scenario
     best_schedules = {}
     best_seeds = {}
     for scenario in SCENARIOS:
@@ -60,23 +66,28 @@ def main(run_convergence=False):
             "MA": load_saved_schedule(scenario, "MA", ma_seed),
         }
 
-    # 2 : Parameter Sensitivity Plots
+    # STEP 1: Parameter Sensitivity Plots (mutation_rate, crossover_rate, pop_size, tournament_k, elite)
+    if SENSITIVITY_CSV.exists():
+        sensitivity_df = pd.read_csv(SENSITIVITY_CSV)
+        for param in sensitivity_df["param_name"].unique():
+            plot_parameter_sensitivity(
+                sensitivity_df,
+                param_name=param,
+                metric="fitness",
+                save_path=PLOTS_DIR / f"sensitivity_{param}.png",
+            )
+            print(f"Saved -> {PLOTS_DIR / f'sensitivity_{param}.png'}")
 
-    # Guyzzzzzzzzz add results/sensitivity.csv with columns:
-    # param_name, param_value, algo, fitness, cost, peak
-
-    import pandas as pd
-    from src.evaluation.visualization import plot_parameter_sensitivity
-    sensitivity_df = pd.read_csv("results/sensitivity.csv")
-    for param in sensitivity_df["param_name"].unique():
-        plot_parameter_sensitivity(
-            sensitivity_df,
-            param_name=param,
-            metric="fitness",
-            save_path=PLOTS_DIR / f"sensitivity_{param}.png",
+    # STEP 2: GA Operator Strategy Comparison (Selection, Initialization, Crossover, Mutation)
+    if STRATEGY_CSV.exists():
+        strategy_df = pd.read_csv(STRATEGY_CSV)
+        plot_strategy_comparison(
+            strategy_df,
+            save_path=PLOTS_DIR / "strategy_comparison.png",
         )
-        print(f"Saved -> {PLOTS_DIR / f'sensitivity_{param}.png'}")
+        print(f"Saved -> {PLOTS_DIR / 'strategy_comparison.png'}")
 
+    # STEP 3: Convergence Curves across Generations (GA separate, MA separate, Combined)
     if run_convergence:
         from src.models.genetic_algorithm import run_ga
         from src.models.ma import run_ma
@@ -101,6 +112,7 @@ def main(run_convergence=False):
             ls_mode="fast",
             ls_relocate=True,
             ls_tiebreak=True,
+            ls_adaptive=True,
             seed=42,
             fitness_function=fixed_fitness,
             verbose=False,
@@ -138,7 +150,7 @@ def main(run_convergence=False):
     else:
         print("\nNote: Run 'python generate_plots.py --convergence' once to generate & cache convergence curves.")
 
-    # 3: Appliance Schedule Gantt Timeline (Sunny, Cloudy, Rainy)
+    # STEP 4: Appliance Schedule Gantt Timeline (Sunny, Cloudy, Rainy)
     for scenario in SCENARIOS:
         plot_appliance_schedule_gantt(
             data,
@@ -148,7 +160,8 @@ def main(run_convergence=False):
             save_path=PLOTS_DIR / f"appliance_schedule_{scenario}.png",
         )
         print(f"Saved -> {PLOTS_DIR / f'appliance_schedule_{scenario}.png'}")
-    # 4: Detailed 24-hour Load Profiles (Sunny, Cloudy, Rainy)
+
+    # STEP 5: Detailed 24-hour Load Profiles (Sunny, Cloudy, Rainy)
     for scenario in SCENARIOS:
         ga_seed, ma_seed = best_seeds[scenario]
         plot_load_profile_comparison(
@@ -160,7 +173,7 @@ def main(run_convergence=False):
         )
         print(f"Saved -> {PLOTS_DIR / f'load_profile_{scenario}.png'} (GA seed={ga_seed}, MA seed={ma_seed})")
 
-    # 5: Combined 3-Scenario Load Profile Chart
+    # STEP 6: Combined 3-Scenario Load Profile Chart
     plot_all_scenarios_load_profiles(
         data,
         best_schedules,
@@ -169,7 +182,7 @@ def main(run_convergence=False):
     )
     print(f"Saved -> {PLOTS_DIR / 'load_profiles_all_scenarios.png'}")
 
-    # 6: Total Electricity Cost & Peak Grid Load Bar Charts
+    # STEP 7: Total Electricity Cost & Peak Grid Load Bar Charts
     plot_cost_and_peak_comparison(
         summary_df,
         scenarios=SCENARIOS,
@@ -177,7 +190,7 @@ def main(run_convergence=False):
     )
     print(f"Saved -> {PLOTS_DIR / 'cost_and_peak_comparison.png'}")
 
-    # 7: Cost Savings % & Peak Load Reduction % Bar Charts
+    # STEP 8: Cost Savings % & Peak Load Reduction % Bar Charts
     plot_savings_and_reduction(
         summary_df,
         scenarios=SCENARIOS,
@@ -185,7 +198,7 @@ def main(run_convergence=False):
     )
     print(f"Saved -> {PLOTS_DIR / 'savings_and_peak_reduction.png'}")
 
-    # 8: Execution Time & Unique Simulations Comparison
+    # STEP 9: Execution Time & Unique Simulations Comparison
     plot_execution_time_comparison(
         summary_df,
         scenarios=SCENARIOS,
