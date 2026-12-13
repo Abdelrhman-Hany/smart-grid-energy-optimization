@@ -2,6 +2,7 @@ import math
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+from matplotlib.patches import Patch
 import numpy as np
 import pandas as pd
 
@@ -125,6 +126,15 @@ def build_comparison_summary(df, data, scenarios=("sunny", "cloudy", "rainy")):
             })
 
     return pd.DataFrame(rows)
+
+
+#Format numeric parameter values cleanly (e.g. 40.0 -> '40', 0.05 -> '0.05').
+def _format_param_label(val):
+    try:
+        f = float(val)
+        return str(int(f)) if f.is_integer() else f"{f:g}"
+    except (ValueError, TypeError):
+        return str(val)
 
 
 #Place value labels cleanly above bars (and above error bars if present).
@@ -655,11 +665,9 @@ def plot_convergence_comparison(
 
     return _finalize_figure(fig, save_path=save_path, close=close)
 
-# Guyzzzzz help me get uncommented and running like the other cool plots
-# and give me those columns plzzz :(
-# Expected columns in sensitivity_df:['param_name', 'param_value', 'algo', 'fitness', 'cost', 'peak']
 
-
+#Plot how varying a parameter (pop_size, mutation_rate, crossover_rate, tournament_k, elite, ls_rate)
+# affects GA and/or MA performance. Automatically shows Mean ± Std only when multiple runs exist.
 def plot_parameter_sensitivity(
     sensitivity_df,
     param_name,
@@ -677,24 +685,124 @@ def plot_parameter_sensitivity(
         algo_df = sub[sub["algo"] == algo]
         if algo_df.empty:
             continue
+
         grouped = algo_df.groupby("param_value")[metric].agg(["mean", "std"]).reset_index()
         grouped["std"] = grouped["std"].fillna(0.0)
-        ax.errorbar(
-            grouped["param_value"].astype(str),
-            grouped["mean"],
-            yerr=grouped["std"],
-            marker="o",
-            capsize=4,
-            linewidth=2,
-            color=COLORS.get(algo, COLORS["accent"]),
-            label=f"{algo} (Mean ± Std)",
-        )
+        x_labels = [_format_param_label(v) for v in grouped["param_value"]]
+        y_vals = grouped["mean"].to_numpy()
+        y_errs = grouped["std"].to_numpy()
+        color = COLORS.get(algo, COLORS["accent"])
+        has_std = bool((y_errs > 0).any())
 
-    ax.set_title(f"Parameter Sensitivity: {param_name} vs {metric.capitalize()}", fontsize=13, fontweight="bold")
+        if has_std:
+            ax.errorbar(
+                x_labels,
+                y_vals,
+                yerr=y_errs,
+                marker="o",
+                capsize=4,
+                linewidth=2.2,
+                color=color,
+                label=f"{algo} (Mean ± Std)",
+            )
+        else:
+            ax.plot(
+                x_labels,
+                y_vals,
+                marker="o",
+                markersize=7,
+                linewidth=2.2,
+                color=color,
+                label=algo,
+            )
+
+        for x_lbl, y_val in zip(x_labels, y_vals):
+            ax.annotate(
+                f"{y_val:.4f}",
+                (x_lbl, y_val),
+                textcoords="offset points",
+                xytext=(0, 9),
+                ha="center",
+                fontsize=8.5,
+                fontweight="bold",
+            )
+
+    ax.set_title(
+        f"Parameter Sensitivity: {param_name} vs {metric.capitalize()} (Lower is Better)",
+        fontsize=13,
+        fontweight="bold",
+    )
     ax.set_xlabel(param_name, fontsize=11)
     ax.set_ylabel(metric.capitalize(), fontsize=11)
+    ax.margins(y=0.22)
     ax.grid(True, linestyle=":", alpha=0.5)
     ax.legend(fontsize=10)
 
     return _finalize_figure(fig, save_path=save_path, close=close)
 
+
+#Plot 2x2 comparison of GA operator strategies:
+# Selection, Initialization, Crossover, and Mutation (Mean ± Std across 3 seeds).
+def plot_strategy_comparison(
+    strategy_df,
+    save_path=None,
+    close=True,
+):
+    categories = [
+        ("selection_method", "Selection Method", ["Tournament", "Roulette"]),
+        ("initialization_method", "Initialization Method", ["Random", "Hybrid"]),
+        ("crossover_method", "Crossover Method", ["Uniform", "One-Point", "Two-Point"]),
+        ("mutation_method", "Mutation Method", ["Current", "Shift-Only", "Add/Remove"]),
+    ]
+
+    fig, axes = plt.subplots(2, 2, figsize=(13.5, 9))
+    axes = axes.flatten()
+
+    for ax, (cat_key, title, order) in zip(axes, categories):
+        sub = strategy_df[strategy_df["category"] == cat_key]
+        if sub.empty:
+            ax.set_visible(False)
+            continue
+
+        methods = [m for m in order if m in sub["method"].values]
+        means, stds = [], []
+        for m in methods:
+            vals = sub[sub["method"] == m]["fitness"]
+            means.append(vals.mean())
+            stds.append(vals.std(ddof=1) if len(vals) > 1 else 0.0)
+
+        best_idx = int(np.argmin(means))
+        bar_colors = [
+            COLORS["MA"] if i == best_idx else COLORS["GA"]
+            for i in range(len(methods))
+        ]
+
+        x = np.arange(len(methods))
+        bars = ax.bar(x, means, width=0.5, yerr=stds, capsize=5, color=bar_colors)
+
+        ax.set_title(title, fontsize=12, fontweight="bold")
+        ax.set_ylabel("Best Fitness (Lower is Better)", fontsize=10.5)
+        ax.set_xticks(x)
+        ax.set_xticklabels(methods, fontsize=10.5)
+        ax.set_ylim(0, max(m + s for m, s in zip(means, stds)) * 1.22)
+        ax.grid(True, axis="y", linestyle=":", alpha=0.5)
+        _add_bar_labels(ax, bars, yerrs=stds, fmt="{:.4f}")
+
+    legend_handles = [
+        Patch(facecolor=COLORS["MA"], label="Selected Best Strategy (Mean ± Std)"),
+        Patch(facecolor=COLORS["GA"], label="Tested Alternatives (Mean ± Std)"),
+    ]
+    fig.legend(
+        handles=legend_handles,
+        loc="upper center",
+        ncol=2,
+        fontsize=10.5,
+        bbox_to_anchor=(0.5, 0.99),
+    )
+    fig.suptitle(
+        "GA Operator Strategy Comparison (3 Seeds: 42, 123, 2026)",
+        fontsize=14,
+        fontweight="bold",
+        y=1.04,
+    )
+    return _finalize_figure(fig, save_path=save_path, close=close)
