@@ -1,0 +1,14 @@
+[server]
+runOnSave = true
+
+[client]
+toolbarMode = "minimal"
+disableDataExport = true
+
+[theme]
+base = "dark"
+primaryColor = "#6c569f"
+backgroundColor = "#121317"
+secondaryBackgroundColor = "#1c1e24"
+textColor = "#f3f4f6"
+font = "sans serif"
