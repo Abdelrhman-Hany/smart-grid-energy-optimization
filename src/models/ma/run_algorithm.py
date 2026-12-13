@@ -99,7 +99,7 @@ def run_ma(
     evaluation_cache = {}
     evaluator = FastEvaluator(context, space, skip_penalty_per_priority)
 
-    # ---------------- initial population ----------------
+    # initial population 
     population = []
 
     if seed_baseline:
@@ -111,9 +111,9 @@ def run_ma(
         population.append(random_individual(space, rng))
 
     history = {
-        "best_fitness": [],      # best individual, adaptive fitness
-        "mean_fitness": [],      # population mean, adaptive fitness
-        "simulations": [],       # unique schedules simulated so far
+        "best_fitness": [],      
+        "mean_fitness": [],      
+        "simulations": [],       
     }
 
     best_individual = None
@@ -121,7 +121,7 @@ def run_ma(
     best_evaluation = None
     ls_calls = 0
 
-    # ---------------- evolution ----------------
+    # evolution 
     for generation in range(generations):
 
         evaluations, fitnesses, population_metrics = score_population(
@@ -129,9 +129,7 @@ def run_ma(
             evaluation_cache, skip_penalty_per_priority, fitness_function,
         )
 
-        # Track the best individual with the ADAPTIVE fitness (same as the GA):
-        # the previous best is re-scored with THIS generation's weights, so it
-        # is compared with the new population on the same scale.
+       
         best_index = int(np.argmin(fitnesses))
         current_best_fitness = fitnesses[best_index]
 
@@ -195,8 +193,7 @@ def run_ma(
                 new_population.append(mutate(child2, space, mutation_rate, rng, mutation_method=mutation_method))
 
         # ---- NEW: local search on (some of) the children ----
-        # Adaptive: the local search uses the SAME weights as this
-        # generation's fitness (computed from the population metrics).
+        
         if ls_adaptive:
             cost_w, peak_w = calculate_adaptive_weights(population_metrics)
         else:
@@ -227,9 +224,7 @@ def run_ma(
 
     # ---------------- final polish of the best solution ----------------
     if final_polish:
-        # The polish uses the same weights as the local search inside the
-        # generations: adaptive weights of the LAST generation, or 0.5/0.5
-        # when ls_adaptive=False.
+        
         if ls_adaptive:
             polish_weights = calculate_adaptive_weights(population_metrics)
             polish_fitness = fitness_function
@@ -253,9 +248,7 @@ def run_ma(
                 population_metrics=population_metrics,
             )
 
-        # Accept the polished schedule only if it is better according to the
-        # SAME fitness used to track best_fitness (fitness_function with the
-        # last generation's metrics), whatever the local search used.
+        
         polished_evaluation = evaluate_individual(
             polished, space, context, evaluation_cache,
             skip_penalty_per_priority,

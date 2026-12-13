@@ -14,9 +14,8 @@ from src.models.genetic_algorithm.a5_evaluation import (
 )
 
 
-# ==========================================================
-# 1. MOVES: which small changes are allowed?
-# ==========================================================
+
+# 1. MOVES
 
 def neighbors_unint(gene, appliance, radius):
     
@@ -83,10 +82,7 @@ def neighbors_int(gene, appliance, radius):
 
 
 def relocation_neighbors(gene, appliance, hours):
-    """
-    BIG moves, aimed at the peak: take a run that is active during one of the
-    given hours and move it ANYWHERE it is allowed (not only +-radius).
-    """
+    
     options = appliance["options"]
     hours = set(int(h) for h in hours)
     result = []
@@ -133,22 +129,12 @@ def relocation_neighbors(gene, appliance, hours):
     return result
 
 
-# ==========================================================
+
 # 2. FAST EVALUATOR: score a schedule in microseconds
-# ==========================================================
+
 
 class FastEvaluator:
-    """
-    Computes the SAME objective as the adaptive fitness
-    (cost_weight * cost/baseline + peak_weight * peak/baseline + penalty)
-    but with numpy only (no pandas), so a neighbour can be scored in
-    microseconds.  The weights are set with set_weights().
-
-    It assumes the schedule is feasible.  That is safe inside the local search
-    because every neighbour is built to respect the allowed hours, the number
-    of runs and the no-overlap rule.
-    """
-
+    
     def __init__(
         self,
         context,
@@ -235,9 +221,9 @@ class FastEvaluator:
         return float(fit[0]) + self.penalty(individual)
 
 
-# ==========================================================
-# 3. FAST LOCAL SEARCH (the main one)
-# ==========================================================
+
+# 3. FAST LOCAL SEARCH 
+
 
 def fast_local_search(
     individual,
@@ -247,19 +233,7 @@ def fast_local_search(
     use_tiebreak=True,
     max_iters=60,
 ):
-    """
-    Steepest-descent hill climbing.
-
-    Every iteration: build ALL neighbours of ALL appliances, score them at once
-    with numpy, and apply the single best improving move.  Stop when nothing
-    improves.
-
-      * small shifts (+-radius hours)                      -> fine tuning
-      * relocation of appliances running at the peak hour  -> attacks the peak
-      * tie-breaker: if the fitness does not change, prefer the flatter grid
-        load (smaller sum of squares).  This lets the search walk across the
-        flat "plateaus" that max() creates.
-    """
+    
     EPS = 1e-9
     space = evaluator.space
 
@@ -321,15 +295,15 @@ def fast_local_search(
 
         g_i, candidate = moves[pick]
         current[g_i] = candidate
-        profile = evaluator.profile(current)       # recompute: no float drift
+        profile = evaluator.profile(current)       
         fit, sq = float(f[pick]), float(s[pick])
 
     return current, fit + evaluator.penalty(current)
 
 
-# ==========================================================
+
 # 4. BASIC LOCAL SEARCH (slow first version, for comparison only)
-# ==========================================================
+
 
 def local_search(
     individual,
@@ -344,19 +318,7 @@ def local_search(
     generations=1,
     population_metrics=None,
 ):
-    """
-    Improve one individual by small time shifts.
-
-    For every appliance, try all its neighbours; keep the best one if it
-    beats the current schedule.  Repeat over all appliances until a full pass
-    brings no improvement (or max_passes is reached).
-
-    The score is the ADAPTIVE fitness: fitness_function(evaluation,
-    generation, generations, population_metrics), the same function the GA
-    uses.  The metrics are frozen for the whole call, so every comparison
-    inside one local search uses the same weights.  If fitness_function is
-    None it falls back to the fixed objective (0.5*cost + 0.5*peak).
-    """
+    
     def score(ind):
         evaluation = evaluate_individual(
             ind, space, context, evaluation_cache, skip_penalty_per_priority
@@ -378,7 +340,7 @@ def local_search(
 
             gene = current[g_i]
 
-            if not gene:  # appliance is skipped in this schedule
+            if not gene:  
                 continue
 
             if is_unint(appliance["cycle_type"]):
